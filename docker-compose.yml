@@ -11,6 +11,7 @@ services:
             - IGNORE_HTTPS_ERRORS=${IGNORE_HTTPS_ERRORS:-}
             - GOTO_WAIT_UNTIL=${GOTO_WAIT_UNTIL:-}
             - GOTO_TIMEOUT_MS=${GOTO_TIMEOUT_MS:-}
+            - RETRY_MAX_ATTEMPTS=${RETRY_MAX_ATTEMPTS:-}
 
         volumes:
             - ${DOWNLOAD_DIR:?err}:/app/bookmarks

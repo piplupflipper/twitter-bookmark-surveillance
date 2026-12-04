@@ -61,6 +61,7 @@ docker compose up
 | `IGNORE_HTTPS_ERRORS` | `false` | `true` で TLS 証明書エラーを無視する |
 | `GOTO_WAIT_UNTIL` | `domcontentloaded` | ページ遷移の完了とみなす時点 (`load` / `domcontentloaded` / `networkidle` / `commit`) |
 | `GOTO_TIMEOUT_MS` | `120000` | ページ遷移と、遷移後のツイート要素の出現を待つタイムアウト (ミリ秒) |
+| `RETRY_MAX_ATTEMPTS` | `5` | 失敗したツイートを再処理する上限回数 |
 
 ### プロキシ配下での実行
 
@@ -82,3 +83,37 @@ docker compose up
 -   テキスト: `(ツイートID)_(日付)_.txt`
 -   画像: `(ツイートID)_(日付)_(番号).jpg` など
 -   動画: `(ツイートID)_(日付)_video.mp4`
+
+### DB (`bookmarks/bookmarks.sqlite`)
+
+| テーブル | 内容 |
+| --- | --- |
+| `processed_tweets` | 保存したツイート 1 件につき 1 行 本文 (`tweet_text`)、URL、著者のハンドル (`author_handle`) と表示名 (`author_name`)、投稿日時 (`tweet_created_at`、ISO 8601)、本文が途中で切れている可能性 (`text_truncated`、1 なら切れている) |
+| `tweet_media` | ツイートの画像・動画のファイル名 (`kind` は `image` / `video`、`idx` は並び順) 枚数の上限はない |
+| `failures` | 処理に失敗したツイート エラー内容 (`error`)、失敗回数 (`attempts`)、最後に失敗した日時 (`failed_at`) |
+
+`processed_tweets` の `image_filename_1`〜`image_filename_4` と `video_filename` は互換のために残しています (画像は先頭 4 枚まで)  
+画像の全件は `tweet_media` を参照してください  
+
+```sql
+-- ツイートごとの画像・動画
+SELECT t.id, t.author_handle, m.kind, m.idx, m.filename
+FROM processed_tweets t JOIN tweet_media m ON m.tweet_id = t.id
+ORDER BY t.id, m.kind, m.idx;
+```
+
+旧バージョンで作った DB は、起動時に自動で新しいスキーマへ移行します  
+移行前の DB は `bookmarks.sqlite.bak-v0-(日時)` としてバックアップされます  
+旧バージョンで DB に記録されなかった 5 枚目以降の画像は、保存先のファイル名から `tweet_media` に補完されます  
+既存の行の著者・投稿日時・`text_truncated` は空 (NULL) のままです  
+
+### 失敗したツイートの再処理
+
+画像のダウンロードのタイムアウトなどで処理に失敗したツイートは `failures` に記録されます  
+次回の実行では、ブックマーク一覧のスキャンより先に、失敗したツイートの詳細ページを 1 件ずつ開いて再処理します  
+成功すると `failures` から消え、`RETRY_MAX_ATTEMPTS` 回失敗したツイート (削除済みなど) は以降再処理しません  
+実行の最後に、処理済み・失敗・リトライ成功の件数と、残っている失敗記録の件数がログに出力されます  
+
+```sql
+SELECT tweet_id, attempts, failed_at, error FROM failures ORDER BY failed_at;
+```

@@ -4,11 +4,14 @@ import path from "node:path";
 import { chromium } from "playwright";
 import { loadConfig } from "./config.js";
 import { parseAndCacheTweets } from "./core/parseAndCacheTweets.js";
+import { retryFailedTweets } from "./core/retryFailedTweets.js";
 import { runScrapingLoop } from "./core/runScrapingLoop.js";
+import { createRunStats } from "./core/runStats.js";
 import { createSqliteTweetRepositoryImpl } from "./infrastructure/SqliteTweetRepositoryImpl.js";
 import { loadAuthState } from "./lib/loadAuthState.js";
 
 import type { Browser, BrowserContext } from "playwright";
+import type { TweetDetail } from "./core/type.js";
 import type { ITweetRepository } from "./interfaces/ITweetRepository.js";
 
 const AUTH_FILE = "auth.json";
@@ -26,7 +29,7 @@ const main = async () => {
 
     await fs.mkdir(SAVE_DIR, { recursive: true });
 
-    const tweetRepository: ITweetRepository = createSqliteTweetRepositoryImpl(DB_FILE);
+    const tweetRepository: ITweetRepository = createSqliteTweetRepositoryImpl(DB_FILE, { mediaDir: SAVE_DIR });
     let isShuttingDown = false;
 
     // クリーンアップ処理
@@ -56,12 +59,12 @@ const main = async () => {
 
     const page = await context.newPage();
     page.setDefaultTimeout(60000); // 60秒
-    const tweetDetailCache = new Map<string, any>();
+    const tweetDetailCache = new Map<string, TweetDetail>();
 
     // APIレスポンスを監視してツイート詳細をキャッシュ
     page.on("response", async (response) => {
         const url = response.url();
-        if (!url.includes("/i/api/graphql/") || !url.includes("Bookmarks")) return;
+        if (!url.includes("/i/api/graphql/") || !(url.includes("Bookmarks") || url.includes("TweetDetail"))) return;
 
         try {
             const json = await response.json();
@@ -72,16 +75,27 @@ const main = async () => {
         }
     });
 
-    // スクレイピング＆保存ループを実行
-    let totalNewTweets = 0;
+    // 前回までに失敗したツイートを再処理してから、スクレイピング＆保存ループを実行
+    const stats = createRunStats();
+    const loopArgs = { stats, page, tweetRepository, tweetDetailCache, saveDir: SAVE_DIR, gotoOptions: config.goto, proxy: config.proxy };
     try {
-        totalNewTweets = await runScrapingLoop({ page, tweetRepository, tweetDetailCache, gotoOptions: config.goto, proxy: config.proxy });
+        await retryFailedTweets({ ...loopArgs, maxAttempts: config.retryMaxAttempts });
+        await runScrapingLoop(loopArgs);
     } catch (error) {
         console.error("スクレイピング処理中にエラーが発生しました:", error);
         await page.screenshot({ path: "error_screenshot.png" });
     } finally {
         if (!isShuttingDown) {
-            console.log(`処理が完了しました。合計 ${totalNewTweets} 件の新規ブックマークを処理しました`);
+            const failures = await tweetRepository.countFailures(config.retryMaxAttempts);
+            console.log(
+                [
+                    "処理が完了しました",
+                    `  処理済み (新規保存): ${stats.saved} 件`,
+                    `  失敗: ${stats.failed} 件`,
+                    `  リトライ成功: ${stats.recovered} 件`,
+                    `  失敗記録の残り: ${failures.total} 件 (うち再処理の上限 ${config.retryMaxAttempts} 回に達したもの ${failures.exhausted} 件)`,
+                ].join("\n"),
+            );
             tweetRepository.close();
             await browser.close();
             process.exit(0);
