@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { DEFAULT_GOTO_TIMEOUT_MS, DEFAULT_GOTO_WAIT_UNTIL, loadConfig, toProxyUrl } from "./config.js";
+import { DEFAULT_GOTO_TIMEOUT_MS, DEFAULT_GOTO_WAIT_UNTIL, DEFAULT_RETRY_MAX_ATTEMPTS, loadConfig, toProxyUrl } from "./config.js";
 
 describe("loadConfig", () => {
     it("環境変数が無ければプロキシ無し・証明書検証あり・goto は既定値", () => {
@@ -9,7 +9,13 @@ describe("loadConfig", () => {
             proxy: undefined,
             ignoreHTTPSErrors: false,
             goto: { waitUntil: DEFAULT_GOTO_WAIT_UNTIL, timeoutMs: DEFAULT_GOTO_TIMEOUT_MS },
+            retryMaxAttempts: DEFAULT_RETRY_MAX_ATTEMPTS,
         });
+    });
+
+    it("RETRY_MAX_ATTEMPTS を読む", () => {
+        assert.equal(loadConfig({ RETRY_MAX_ATTEMPTS: "3" }).retryMaxAttempts, 3);
+        assert.throws(() => loadConfig({ RETRY_MAX_ATTEMPTS: "0" }), /RETRY_MAX_ATTEMPTS/);
     });
 
     it("空文字は未設定として扱う", () => {

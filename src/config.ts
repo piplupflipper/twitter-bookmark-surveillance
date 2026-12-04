@@ -28,10 +28,13 @@ export type AppConfig = {
         waitUntil: GotoWaitUntil;
         timeoutMs: number;
     };
+    /** 失敗したツイートを再処理する上限回数 (この回数失敗したら再処理しない) */
+    retryMaxAttempts: number;
 };
 
 export const DEFAULT_GOTO_WAIT_UNTIL: GotoWaitUntil = "domcontentloaded";
 export const DEFAULT_GOTO_TIMEOUT_MS = 120000;
+export const DEFAULT_RETRY_MAX_ATTEMPTS = 5;
 
 type Env = Record<string, string | undefined>;
 
@@ -101,6 +104,14 @@ const loadGotoConfig = (env: Env): AppConfig["goto"] => {
     return { waitUntil, timeoutMs };
 };
 
+const parsePositiveInteger = (key: string, value: string | undefined, defaultValue: number): number => {
+    const parsed = value === undefined ? defaultValue : Number(value);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+        throw new Error(`${key} の値が不正です: "${value}" (正の整数を指定してください)`);
+    }
+    return parsed;
+};
+
 /**
  * 環境変数から実行時設定を読み込む
  * @param env - 読み込む環境変数 (既定は process.env)
@@ -111,6 +122,7 @@ export const loadConfig = (env: Env = process.env): AppConfig => {
         proxy: loadProxyConfig(env),
         ignoreHTTPSErrors: parseBoolean("IGNORE_HTTPS_ERRORS", readEnv(env, "IGNORE_HTTPS_ERRORS")),
         goto: loadGotoConfig(env),
+        retryMaxAttempts: parsePositiveInteger("RETRY_MAX_ATTEMPTS", readEnv(env, "RETRY_MAX_ATTEMPTS"), DEFAULT_RETRY_MAX_ATTEMPTS),
     };
 };
 

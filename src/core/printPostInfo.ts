@@ -1,3 +1,5 @@
+import { getFullText } from "./tweetFields.js";
+
 import type { Locator } from "playwright";
 import type { TweetDetail } from "./type.js";
 
@@ -16,12 +18,12 @@ export const printPostInfo = async (args: PrintPostInfoArgs) => {
     const { tweetDetail, article } = args;
 
     // ツイート本文の取得
-    const textForLog = tweetDetail?.legacy?.full_text
-        ? tweetDetail.legacy.full_text
-        : await (async () => {
-              const locator = article.locator('[data-testid="tweetText"]').first();
-              return (await locator.count()) > 0 ? ((await locator.textContent()) ?? "") : "";
-          })();
+    const textForLog =
+        getFullText(tweetDetail)?.text ??
+        (await (async () => {
+            const locator = article.locator('[data-testid="tweetText"]').first();
+            return (await locator.count()) > 0 ? ((await locator.textContent()) ?? "") : "";
+        })());
 
     // タイプ決定
     let mediaType = "text";
