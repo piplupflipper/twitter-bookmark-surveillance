@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { toProxyUrl } from "../config.js";
 import { runShellCommand } from "../lib/runShellCommand.js";
 
 import type { SaveContext } from "./type.js";
@@ -12,7 +13,7 @@ export const saveVideo = async (
     baseFilename: string,
     tweetId: string,
 ): Promise<string | undefined> => {
-    const { saveDir, tweetDetail } = saveContext;
+    const { saveDir, tweetDetail, proxy } = saveContext;
 
     const media = tweetDetail?.legacy?.extended_entities?.media;
     if (!media) return undefined;
@@ -36,7 +37,9 @@ export const saveVideo = async (
     try {
         console.log(`ツイート (${tweetId}) の動画をダウンロード中...`);
         const ffmpegCommand = `ffmpeg -i "${videoUrl}" -c copy "${videoPath}"`;
-        await runShellCommand(ffmpegCommand);
+        // ffmpeg は http_proxy 環境変数のプロキシを https の取得にも使う
+        const env = proxy ? { ...process.env, http_proxy: toProxyUrl(proxy) } : undefined;
+        await runShellCommand(ffmpegCommand, { env });
         console.log(`動画を保存しました: ${videoPath}`);
         return videoFilename;
     } catch (e) {

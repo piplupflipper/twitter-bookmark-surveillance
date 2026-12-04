@@ -9,6 +9,7 @@
         "dev": "tsx --inspect=9229 src/main.ts",
         "build": "tsgo",
         "typecheck": "tsgo --noEmit",
+        "test": "node --import tsx --test \"src/**/*.test.ts\"",
         "lint": "biome check --write .",
         "lint:ci": "biome check .",
         "format": "biome format --write .",
