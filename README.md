@@ -72,6 +72,8 @@ docker compose up
 証明書の検証を無効にするので、必要な環境でのみ有効にしてください  
 
 `HTTPS_PROXY` などの一般的なプロキシ環境変数は、このツールの設定としては読みません  
+ただし Linux の Chromium は `HTTPS_PROXY` を自前で参照し、その URL に含まれる認証情報は使わずに接続しようとします  
+認証付きプロキシの配下では `HTTPS_PROXY` が設定済みでも `PROXY_*` を設定してください (`PROXY_SERVER` を設定すると Chromium はそちらを使います)  
 
 ## 保存先
 
