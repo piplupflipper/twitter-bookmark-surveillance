@@ -2,9 +2,11 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import { chromium } from "playwright";
+import { loadConfig } from "./config.js";
 import { parseAndCacheTweets } from "./core/parseAndCacheTweets.js";
 import { runScrapingLoop } from "./core/runScrapingLoop.js";
 import { createSqliteTweetRepositoryImpl } from "./infrastructure/SqliteTweetRepositoryImpl.js";
+import { loadAuthState } from "./lib/loadAuthState.js";
 
 import type { Browser, BrowserContext } from "playwright";
 import type { ITweetRepository } from "./interfaces/ITweetRepository.js";
@@ -14,6 +16,14 @@ const SAVE_DIR = path.join(process.cwd(), "bookmarks");
 const DB_FILE = path.join(SAVE_DIR, "bookmarks.sqlite");
 
 const main = async () => {
+    const config = loadConfig();
+    if (config.proxy) {
+        console.log(`プロキシ経由で接続します: ${config.proxy.server}${config.proxy.username ? " (認証あり)" : ""}`);
+    }
+    if (config.ignoreHTTPSErrors) {
+        console.warn("IGNORE_HTTPS_ERRORS が有効です TLS 証明書エラーを無視して接続します");
+    }
+
     await fs.mkdir(SAVE_DIR, { recursive: true });
 
     const tweetRepository: ITweetRepository = createSqliteTweetRepositoryImpl(DB_FILE);
@@ -30,15 +40,16 @@ const main = async () => {
         process.exit(0);
     };
 
-    const browser = await chromium.launch({ headless: true });
+    const browser = await chromium.launch({ headless: true, proxy: config.proxy });
     process.on("SIGINT", () => handleExitSignal(browser));
     process.on("SIGTERM", () => handleExitSignal(browser));
 
     let context: BrowserContext;
     try {
-        context = await browser.newContext({ storageState: AUTH_FILE });
+        const storageState = await loadAuthState(AUTH_FILE);
+        context = await browser.newContext({ storageState, ignoreHTTPSErrors: config.ignoreHTTPSErrors });
     } catch (error) {
-        console.error(`${AUTH_FILE} の読み込みに失敗しました`);
+        console.error(`${AUTH_FILE} の読み込みに失敗しました`, error);
         await browser.close();
         return;
     }
@@ -64,7 +75,7 @@ const main = async () => {
     // スクレイピング＆保存ループを実行
     let totalNewTweets = 0;
     try {
-        totalNewTweets = await runScrapingLoop({ page, tweetRepository, tweetDetailCache });
+        totalNewTweets = await runScrapingLoop({ page, tweetRepository, tweetDetailCache, gotoOptions: config.goto, proxy: config.proxy });
     } catch (error) {
         console.error("スクレイピング処理中にエラーが発生しました:", error);
         await page.screenshot({ path: "error_screenshot.png" });

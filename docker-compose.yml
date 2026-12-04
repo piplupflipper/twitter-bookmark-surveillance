@@ -3,6 +3,15 @@ services:
         build: .
         container_name: twitter-bookmark-surveillance
 
+        # 未設定の変数は空文字になり、アプリ側で未設定として扱う (README の「プロキシ配下での実行」参照)
+        environment:
+            - PROXY_SERVER=${PROXY_SERVER:-}
+            - PROXY_USERNAME=${PROXY_USERNAME:-}
+            - PROXY_PASSWORD=${PROXY_PASSWORD:-}
+            - IGNORE_HTTPS_ERRORS=${IGNORE_HTTPS_ERRORS:-}
+            - GOTO_WAIT_UNTIL=${GOTO_WAIT_UNTIL:-}
+            - GOTO_TIMEOUT_MS=${GOTO_TIMEOUT_MS:-}
+
         volumes:
             - ${DOWNLOAD_DIR:?err}:/app/bookmarks
             - ./auth.json:/app/auth.json:ro

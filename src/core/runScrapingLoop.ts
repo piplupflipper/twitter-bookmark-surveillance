@@ -3,6 +3,7 @@ import path from "node:path";
 import { saveTweetData } from "./saveTweetData.js";
 
 import type { Page } from "playwright";
+import type { AppConfig, ProxyConfig } from "../config.js";
 import type { ITweetRepository } from "../interfaces/ITweetRepository.js";
 
 const SAVE_DIR = path.join(process.cwd(), "bookmarks");
@@ -12,19 +13,23 @@ type RunScrapingLoopArgs = {
     page: Page; //
     tweetRepository: ITweetRepository;
     tweetDetailCache: Map<string, any>;
+    gotoOptions: AppConfig["goto"];
+    proxy?: ProxyConfig;
 };
 
 /**
  * メインのスクレイピングループを実行する
  */
 export const runScrapingLoop = async (args: RunScrapingLoopArgs): Promise<number> => {
-    const { page, tweetRepository, tweetDetailCache } = args;
+    const { page, tweetRepository, tweetDetailCache, gotoOptions, proxy } = args;
 
     let totalNewTweets = 0;
     const processedTweetIds = new Set<string>();
 
-    await page.goto(BOOKMARKS_URL);
-    await page.waitForSelector('article[data-testid="tweet"]', { timeout: 15000 });
+    // X は load イベントまでが重いため、既定では DOMContentLoaded で遷移完了とみなし、
+    // タイムラインの描画はツイート要素の出現待ちで担保する
+    await page.goto(BOOKMARKS_URL, { waitUntil: gotoOptions.waitUntil, timeout: gotoOptions.timeoutMs });
+    await page.waitForSelector('article[data-testid="tweet"]', { timeout: gotoOptions.timeoutMs });
 
     console.log("ブックマークのスクロールと処理を開始します");
     let lastTranslateY = -1;
@@ -67,6 +72,7 @@ export const runScrapingLoop = async (args: RunScrapingLoopArgs): Promise<number
                     page,
                     saveDir: SAVE_DIR,
                     tweetDetail: tweetDetail,
+                    proxy,
                 });
 
                 if (processed) {

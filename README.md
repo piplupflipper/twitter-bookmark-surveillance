@@ -36,6 +36,9 @@ tsx src/saveAuth.ts
 指示に従ってEnterキーを押すと、プロジェクトのルートに `auth.json` ファイルが生成されます  
 これにて認証設定は完了です  
 
+`auth.json` にはエクスポート元ブラウザの全サイトの Cookie が含まれますが、実行時には x.com / twitter.com (サブドメインを含む) の Cookie と localStorage だけをブラウザに読み込みます  
+除外した件数は起動時のログに出力されます  
+
 ## 実行
 
 以下のコマンドを実行すると、ブックマークの取得と保存が開始されます  
@@ -44,6 +47,33 @@ tsx src/saveAuth.ts
 cp .env.example .env
 docker compose up
 ```
+
+## 設定
+
+`.env` (docker compose の場合) または環境変数で以下を指定できます  
+いずれも未設定なら既定の動作になります  
+
+| 変数 | 既定値 | 内容 |
+| --- | --- | --- |
+| `PROXY_SERVER` | (なし) | 経由する HTTP プロキシ 例: `http://proxy.example.com:8080` |
+| `PROXY_USERNAME` | (なし) | プロキシの認証ユーザー名 |
+| `PROXY_PASSWORD` | (なし) | プロキシの認証パスワード |
+| `IGNORE_HTTPS_ERRORS` | `false` | `true` で TLS 証明書エラーを無視する |
+| `GOTO_WAIT_UNTIL` | `domcontentloaded` | ページ遷移の完了とみなす時点 (`load` / `domcontentloaded` / `networkidle` / `commit`) |
+| `GOTO_TIMEOUT_MS` | `120000` | ページ遷移と、遷移後のツイート要素の出現を待つタイムアウト (ミリ秒) |
+
+### プロキシ配下での実行
+
+認証付き HTTP プロキシの配下では、`PROXY_SERVER` / `PROXY_USERNAME` / `PROXY_PASSWORD` を設定してください  
+`PROXY_SERVER=http://user:pass@proxy.example.com:8080` のように URL に認証情報を含めることもできます (記号はパーセントエンコードする)  
+設定したプロキシは Chromium のページ読み込み、画像のダウンロード、ffmpeg による動画のダウンロードに使われます  
+
+プロキシが TLS 通信を復号して検査する (独自の証明書で署名し直す) 環境では、証明書エラーで接続できないため `IGNORE_HTTPS_ERRORS=true` も設定してください  
+証明書の検証を無効にするので、必要な環境でのみ有効にしてください  
+
+`HTTPS_PROXY` などの一般的なプロキシ環境変数は、このツールの設定としては読みません  
+ただし Linux の Chromium は `HTTPS_PROXY` を自前で参照し、その URL に含まれる認証情報は使わずに接続しようとします  
+認証付きプロキシの配下では `HTTPS_PROXY` が設定済みでも `PROXY_*` を設定してください (`PROXY_SERVER` を設定すると Chromium はそちらを使います)  
 
 ## 保存先
 

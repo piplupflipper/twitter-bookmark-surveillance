@@ -1,4 +1,5 @@
 import type { Locator, Page } from "playwright";
+import type { ProxyConfig } from "../config.js";
 
 /**
  * Twitter APIレスポンスの型定義 (必要な部分のみ)
@@ -29,4 +30,5 @@ export type SaveContext = {
     page: Page;
     saveDir: string;
     tweetDetail?: TweetDetail; // APIから取得したツイート詳細
+    proxy?: ProxyConfig; // 動画ダウンロード (ffmpeg) にも使うプロキシ設定
 };
