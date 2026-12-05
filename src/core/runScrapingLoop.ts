@@ -1,3 +1,4 @@
+import { findUnaccountedTweetIds } from "./observedTweets.js";
 import { countResult } from "./runStats.js";
 import { describeError, saveTweetData } from "./saveTweetData.js";
 import { waitForTweetDetail } from "./waitForTweetDetail.js";
@@ -10,6 +11,13 @@ import type { TweetDetail } from "./type.js";
 
 const BOOKMARKS_URL = "https://x.com/i/bookmarks";
 const DETAIL_TIMEOUT_ERROR = "API からツイート詳細を取得できませんでした";
+const PROCESS_TIMEOUT_ERROR = "ツイート処理中にタイムアウトしました";
+const UNACCOUNTED_ERROR = "スクロールで検出したが処理されなかったため、再処理対象として記録しました";
+
+/** 終端判定: スクロール位置と検出数がこの回数連続で変わらなければ終端とみなす */
+const STABLE_CYCLES_TO_FINISH = 2;
+/** スクロールの最大サイクル数 (暴走防止) */
+const MAX_SCROLL_CYCLES = 1000;
 
 type RunScrapingLoopArgs = {
     /** 処理した件数の足し込み先 (途中で例外が出ても、それまでの件数が残る) */
@@ -29,8 +37,12 @@ export const runScrapingLoop = async (args: RunScrapingLoopArgs): Promise<void> 
     const { stats, page, tweetRepository, tweetDetailCache, saveDir, gotoOptions, proxy } = args;
 
     const processedTweetIds = new Set<string>();
-    // 詳細情報が取れずに後回しにしたツイート (ID -> URL)。最後まで取れなければ失敗として記録する
-    const detailMissingTweets = new Map<string, string>();
+    // スクロール中に観測したすべてのツイート (ID -> URL)。処理結果との突き合わせに使う
+    const observedTweetUrls = new Map<string, string>();
+    // 保存・スキップ・失敗記録など、結果が確定したツイート
+    const accountedTweetIds = new Set<string>();
+    // 詳細情報が取れずに後回しにしたツイート (ID -> URL と理由)。最後まで取れなければ失敗として記録する
+    const detailMissingTweets = new Map<string, { url: string; error: string }>();
 
     // X は load イベントまでが重いため、既定では DOMContentLoaded で遷移完了とみなし、
     // タイムラインの描画はツイート要素の出現待ちで担保する
@@ -39,11 +51,11 @@ export const runScrapingLoop = async (args: RunScrapingLoopArgs): Promise<void> 
 
     console.log("ブックマークのスクロールと処理を開始します");
     let lastTranslateY = -1;
+    let lastObservedCount = -1;
+    let stableCycles = 0;
 
-    // 最大200サイクルまでスクロール
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < MAX_SCROLL_CYCLES; i++) {
         const articles = await page.locator('//article[@data-testid="tweet" and not(ancestor::article[@data-testid="tweet"])]').all();
-        console.log(`スクロールサイクル (${i + 1}回目): ${articles.length}件のツイートを検出`);
 
         for (const article of articles) {
             let tweetId = "";
@@ -53,15 +65,26 @@ export const runScrapingLoop = async (args: RunScrapingLoopArgs): Promise<void> 
                 const href = await linkElement.getAttribute("href", { timeout: 5000 });
                 tweetId = href ? href.split("/status/")[1].split("/")[0] : "";
 
-                if (!href || !tweetId || processedTweetIds.has(tweetId)) continue;
+                if (!href || !tweetId) continue;
                 tweetUrl = `https://x.com${href}`;
+                observedTweetUrls.set(tweetId, tweetUrl);
+
+                if (processedTweetIds.has(tweetId)) continue;
+
+                // 処理済みのツイートは詳細の到着を待たずにスキップする
+                // (saveTweetData 内の処理済みチェックと同じ判定を先に行い、待ち時間を省く)
+                if (await tweetRepository.isProcessed(tweetId)) {
+                    processedTweetIds.add(tweetId);
+                    accountedTweetIds.add(tweetId);
+                    continue;
+                }
 
                 // キャッシュにない場合、API応答を少し待つ
                 const tweetDetail = await waitForTweetDetail(page, tweetDetailCache, tweetId);
 
                 if (!tweetDetail) {
                     console.warn(`ツイート (${tweetId}) の詳細情報取得がタイムアウトしました`);
-                    detailMissingTweets.set(tweetId, tweetUrl);
+                    detailMissingTweets.set(tweetId, { url: tweetUrl, error: DETAIL_TIMEOUT_ERROR });
                     continue;
                 }
 
@@ -80,23 +103,33 @@ export const runScrapingLoop = async (args: RunScrapingLoopArgs): Promise<void> 
                     tweetUrl,
                 });
                 countResult(stats, result);
+                accountedTweetIds.add(tweetId);
             } catch (error) {
                 if (error instanceof Error && error.name === "TimeoutError") {
+                    // 読み込みが遅い要素は黙って捨てず、失敗として記録して次回の再処理対象にする
                     console.warn("タイムアウト: 構造が異なるか、読み込みが遅い要素をスキップしました");
-                    continue; // タイムアウトエラーは無視して次のツイートへ
+                    if (tweetId && tweetUrl && !processedTweetIds.has(tweetId)) {
+                        detailMissingTweets.set(tweetId, { url: tweetUrl, error: PROCESS_TIMEOUT_ERROR });
+                    }
+                    continue;
                 }
                 console.error("ツイート処理中の予期せぬエラー:", error);
                 if (tweetId && !processedTweetIds.has(tweetId)) {
                     processedTweetIds.add(tweetId);
                     detailMissingTweets.delete(tweetId);
                     await tweetRepository.recordFailure(tweetId, { url: tweetUrl, error: describeError(error) });
+                    accountedTweetIds.add(tweetId);
                     stats.failed++;
                 }
             }
         }
 
-        await page.keyboard.press("End");
-        await page.waitForTimeout(2000);
+        console.log(`スクロールサイクル (${i + 1}回目): ${articles.length}件のツイートを検出 (累計ユニーク ${observedTweetUrls.size}件)`);
+
+        // 一覧は仮想リストのため、End キーで終端まで跳ぶと画面を通過したツイートが
+        // DOM に現れないまま取りこぼされる。1画面ずつ進めて全ツイートを DOM に通す
+        await page.evaluate(() => window.scrollBy(0, window.innerHeight));
+        await page.waitForTimeout(1500);
 
         const lastCell = page.locator('div[data-testid="cellInnerDiv"]').last();
         if ((await lastCell.count()) === 0) {
@@ -106,18 +139,40 @@ export const runScrapingLoop = async (args: RunScrapingLoopArgs): Promise<void> 
         const style = await lastCell.getAttribute("style");
         const translateY = style ? parseInt(style.match(/translateY\((\d+)px\)/)?.[1] ?? "-1", 10) : -1;
 
-        if (translateY !== -1 && translateY === lastTranslateY) {
-            console.log("ページの終端に到達したと判断します");
-            break;
+        // 終端ではスクロール位置も新規検出も止まる。読み込みの遅れによる
+        // 一時的な停止と区別するため、連続で安定した場合だけ終端と判断する
+        if (translateY !== -1 && translateY === lastTranslateY && observedTweetUrls.size === lastObservedCount) {
+            stableCycles++;
+            if (stableCycles >= STABLE_CYCLES_TO_FINISH) {
+                console.log("ページの終端に到達したと判断します");
+                break;
+            }
+        } else {
+            stableCycles = 0;
         }
         lastTranslateY = translateY;
+        lastObservedCount = observedTweetUrls.size;
     }
 
     // 最後まで詳細情報が取れなかったツイートを、次回の再処理のために記録する
-    for (const [tweetId, tweetUrl] of detailMissingTweets) {
+    for (const [tweetId, missing] of detailMissingTweets) {
+        accountedTweetIds.add(tweetId);
         if (await tweetRepository.isProcessed(tweetId)) continue;
         console.warn(`ツイート (${tweetId}) は詳細情報が取得できなかったため、失敗として記録します`);
-        await tweetRepository.recordFailure(tweetId, { url: tweetUrl, error: DETAIL_TIMEOUT_ERROR });
+        await tweetRepository.recordFailure(tweetId, { url: missing.url, error: missing.error });
         stats.failed++;
+    }
+
+    // 観測したのに保存も失敗記録もされなかったツイート (取りこぼし) を失敗として記録する
+    stats.detected = observedTweetUrls.size;
+    const unaccountedTweetIds = findUnaccountedTweetIds({ observed: observedTweetUrls.keys(), accounted: accountedTweetIds });
+    for (const tweetId of unaccountedTweetIds) {
+        if (await tweetRepository.isProcessed(tweetId)) continue;
+        console.warn(`ツイート (${tweetId}) を検出しましたが処理されなかったため、失敗として記録します`);
+        await tweetRepository.recordFailure(tweetId, { url: observedTweetUrls.get(tweetId), error: UNACCOUNTED_ERROR });
+        stats.failed++;
+    }
+    if (unaccountedTweetIds.length > 0) {
+        console.warn(`検出した ${stats.detected} 件のうち ${unaccountedTweetIds.length} 件が未処理でした (失敗として記録済み)`);
     }
 };

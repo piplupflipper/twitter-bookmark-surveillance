@@ -10,9 +10,11 @@ export type RunStats = {
     failed: number;
     /** 前回までに失敗していて、今回保存できた件数 */
     recovered: number;
+    /** ブックマーク一覧のスクロールで観測したツイートの総数 (ユニーク ID 数) */
+    detected: number;
 };
 
-export const createRunStats = (): RunStats => ({ saved: 0, failed: 0, recovered: 0 });
+export const createRunStats = (): RunStats => ({ saved: 0, failed: 0, recovered: 0, detected: 0 });
 
 /**
  * 処理結果を件数に足し込む
