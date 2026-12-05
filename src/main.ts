@@ -90,6 +90,7 @@ const main = async () => {
             console.log(
                 [
                     "処理が完了しました",
+                    `  検出総数 (一覧で観測): ${stats.detected} 件`,
                     `  処理済み (新規保存): ${stats.saved} 件`,
                     `  失敗: ${stats.failed} 件`,
                     `  リトライ成功: ${stats.recovered} 件`,
