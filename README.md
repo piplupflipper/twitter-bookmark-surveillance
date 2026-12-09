@@ -8,6 +8,25 @@ twitter のブックマークをローカルに全て保存
 -   ツイート本文をテキストファイルとして保存
 -   ツイートに含まれる画像/動画をダウンロード
 
+## コマンド
+
+開発・運用のコマンドは Makefile にまとめています  
+`make` (または `make help`) で target の一覧を表示します  
+
+| target | 内容 |
+| --- | --- |
+| `make install` | 依存パッケージをインストールする (`npm ci`) |
+| `make env` | `.env.example` から `.env` を作る (既存の `.env` は上書きしない) |
+| `make chrome` | WSL からホスト側の Chrome をデバッグモードで起動する |
+| `make auth` | 起動中の Chrome から認証情報を `auth.json` に保存する |
+| `make up` | イメージをビルドし、ブックマークの取得と保存を実行する |
+| `make down` | コンテナを停止・削除する |
+| `make logs` | コンテナのログを追う |
+| `make dev` | ローカルで `src/main.ts` を実行する (デバッガ待ち受け 9229) |
+| `make build` / `make typecheck` / `make test` | ビルド / 型チェック / 単体テスト |
+| `make lint` / `make format` | biome で lint・format を修正込みで実行する |
+| `make check` | lint・format・型チェック・単体テストを修正なしで実行する |
+
 ## 認証設定
 
 このツールは、あなたのブラウザのログイン情報 (Cookie) を使用します  
@@ -21,7 +40,7 @@ WSL環境から以下のコマンドを実行すると、ホスト側のchrome�
 `https://x.com` にアクセスしてログインを完了させてください  
 
 ```bash
-bash scripts/run_wslhost_chrome.sh
+make chrome
 ```
 
 #### ステップ2: 認証情報の保存
@@ -29,23 +48,28 @@ bash scripts/run_wslhost_chrome.sh
 Xにログインした状態を保ったまま、**別の新しいターミナルを開き**、プロジェクトディレクトリで以下のコマンドを実行します  
 
 ```bash
-tsx src/saveAuth.ts
+make install  # 初回のみ
+make auth
 ```
 
 ターミナルに「ログインが完了したら、このWSLターミナルでEnterキーを押してください」と表示されます  
 指示に従ってEnterキーを押すと、プロジェクトのルートに `auth.json` ファイルが生成されます  
 これにて認証設定は完了です  
 
-`auth.json` にはエクスポート元ブラウザの全サイトの Cookie が含まれますが、実行時には x.com / twitter.com (サブドメインを含む) の Cookie と localStorage だけをブラウザに読み込みます  
-除外した件数は起動時のログに出力されます  
+`auth.json` には x.com / twitter.com (サブドメインを含む) の Cookie と localStorage だけを保存し、エクスポート元ブラウザにある他のサイトの認証情報は書き出しません  
+除外した件数は保存時のログに出力されます  
+ファイルの権限は所有者だけが読み書きできる `600` にします  
+
+この絞り込みを入れる前に作った `auth.json` には他のサイトの Cookie が含まれているため、`make auth` で作り直してください  
+実行時にも同じ絞り込みをかけてからブラウザに読み込むので、作り直す前の `auth.json` でも x.com / twitter.com 以外の Cookie は使われません  
 
 ## 実行
 
 以下のコマンドを実行すると、ブックマークの取得と保存が開始されます  
 
 ```bash
-cp .env.example .env
-docker compose up
+make env
+make up
 ```
 
 ## 設定
