@@ -1,4 +1,5 @@
 import { findUnaccountedTweetIds } from "./observedTweets.js";
+import { createProcessedStreakTracker } from "./processedStreak.js";
 import { countResult } from "./runStats.js";
 import { describeError, saveTweetData } from "./saveTweetData.js";
 import { waitForTweetDetail } from "./waitForTweetDetail.js";
@@ -28,19 +29,31 @@ type RunScrapingLoopArgs = {
     saveDir: string;
     gotoOptions: AppConfig["goto"];
     proxy?: ProxyConfig;
+    /** 同じ実行の再処理フェーズで既に試みたツイート ID。再遭遇しても再処理しない */
+    alreadyAttemptedTweetIds?: ReadonlySet<string>;
+    /**
+     * 直近のみスキャン: 処理済みツイートにこの回数連続で遭遇したら
+     * スクロールを打ち切る。未設定なら全量スキャンする
+     */
+    stopAfterProcessedStreak?: number;
 };
 
 /**
  * メインのスクレイピングループを実行する
  */
 export const runScrapingLoop = async (args: RunScrapingLoopArgs): Promise<void> => {
-    const { stats, page, tweetRepository, tweetDetailCache, saveDir, gotoOptions, proxy } = args;
+    const { stats, page, tweetRepository, tweetDetailCache, saveDir, gotoOptions, proxy, alreadyAttemptedTweetIds, stopAfterProcessedStreak } = args;
 
-    const processedTweetIds = new Set<string>();
+    // 直近のみスキャン用: 処理済みの連続遭遇数を数える (一覧は新しい順)
+    const streakTracker = createProcessedStreakTracker(stopAfterProcessedStreak);
+
+    // 再処理フェーズで試み済みのものは、スクロールで再遭遇しても処理し直さない
+    // (失敗カウントが1回のスキャンで2増えるのを防ぐ。結果は確定済みとして扱う)
+    const processedTweetIds = new Set<string>(alreadyAttemptedTweetIds);
     // スクロール中に観測したすべてのツイート (ID -> URL)。処理結果との突き合わせに使う
     const observedTweetUrls = new Map<string, string>();
     // 保存・スキップ・失敗記録など、結果が確定したツイート
-    const accountedTweetIds = new Set<string>();
+    const accountedTweetIds = new Set<string>(alreadyAttemptedTweetIds);
     // 詳細情報が取れずに後回しにしたツイート (ID -> URL と理由)。最後まで取れなければ失敗として記録する
     const detailMissingTweets = new Map<string, { url: string; error: string }>();
 
@@ -54,10 +67,12 @@ export const runScrapingLoop = async (args: RunScrapingLoopArgs): Promise<void> 
     let lastObservedCount = -1;
     let stableCycles = 0;
 
-    for (let i = 0; i < MAX_SCROLL_CYCLES; i++) {
+    let reachedProcessedStreak = false;
+    for (let i = 0; i < MAX_SCROLL_CYCLES && !reachedProcessedStreak; i++) {
         const articles = await page.locator('//article[@data-testid="tweet" and not(ancestor::article[@data-testid="tweet"])]').all();
 
         for (const article of articles) {
+            if (reachedProcessedStreak) break;
             let tweetId = "";
             let tweetUrl: string | undefined;
             try {
@@ -76,8 +91,15 @@ export const runScrapingLoop = async (args: RunScrapingLoopArgs): Promise<void> 
                 if (await tweetRepository.isProcessed(tweetId)) {
                     processedTweetIds.add(tweetId);
                     accountedTweetIds.add(tweetId);
+                    if (streakTracker.recordProcessed()) {
+                        reachedProcessedStreak = true;
+                        console.log(`処理済みツイートに ${streakTracker.streak} 件連続で遭遇したため、直近のみスキャンとしてここで打ち切ります`);
+                    }
                     continue;
                 }
+
+                // 未処理ツイートが見つかったので連続数をリセットする
+                streakTracker.recordUnprocessed();
 
                 // キャッシュにない場合、API応答を少し待つ
                 const tweetDetail = await waitForTweetDetail(page, tweetDetailCache, tweetId);
@@ -125,6 +147,7 @@ export const runScrapingLoop = async (args: RunScrapingLoopArgs): Promise<void> 
         }
 
         console.log(`スクロールサイクル (${i + 1}回目): ${articles.length}件のツイートを検出 (累計ユニーク ${observedTweetUrls.size}件)`);
+        if (reachedProcessedStreak) break;
 
         // 一覧は仮想リストのため、End キーで終端まで跳ぶと画面を通過したツイートが
         // DOM に現れないまま取りこぼされる。1画面ずつ進めて全ツイートを DOM に通す

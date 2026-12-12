@@ -30,6 +30,11 @@ export type AppConfig = {
     };
     /** 失敗したツイートを再処理する上限回数 (この回数失敗したら再処理しない) */
     retryMaxAttempts: number;
+    /**
+     * 直近のみスキャン: 処理済みツイートにこの回数連続で遭遇したら
+     * スクロールを打ち切る。未設定なら全量スキャンする
+     */
+    stopAfterProcessedStreak?: number;
 };
 
 export const DEFAULT_GOTO_WAIT_UNTIL: GotoWaitUntil = "domcontentloaded";
@@ -123,6 +128,10 @@ export const loadConfig = (env: Env = process.env): AppConfig => {
         ignoreHTTPSErrors: parseBoolean("IGNORE_HTTPS_ERRORS", readEnv(env, "IGNORE_HTTPS_ERRORS")),
         goto: loadGotoConfig(env),
         retryMaxAttempts: parsePositiveInteger("RETRY_MAX_ATTEMPTS", readEnv(env, "RETRY_MAX_ATTEMPTS"), DEFAULT_RETRY_MAX_ATTEMPTS),
+        stopAfterProcessedStreak: (() => {
+            const raw = readEnv(env, "STOP_AFTER_PROCESSED_STREAK");
+            return raw === undefined ? undefined : parsePositiveInteger("STOP_AFTER_PROCESSED_STREAK", raw, 1);
+        })(),
     };
 };
 

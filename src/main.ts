@@ -79,8 +79,8 @@ const main = async () => {
     const stats = createRunStats();
     const loopArgs = { stats, page, tweetRepository, tweetDetailCache, saveDir: SAVE_DIR, gotoOptions: config.goto, proxy: config.proxy };
     try {
-        await retryFailedTweets({ ...loopArgs, maxAttempts: config.retryMaxAttempts });
-        await runScrapingLoop(loopArgs);
+        const alreadyAttemptedTweetIds = await retryFailedTweets({ ...loopArgs, maxAttempts: config.retryMaxAttempts });
+        await runScrapingLoop({ ...loopArgs, alreadyAttemptedTweetIds, stopAfterProcessedStreak: config.stopAfterProcessedStreak });
     } catch (error) {
         console.error("スクレイピング処理中にエラーが発生しました:", error);
         await page.screenshot({ path: "error_screenshot.png" });
