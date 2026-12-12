@@ -27,12 +27,17 @@ type RetryFailedTweetsArgs = {
 /**
  * 前回までに失敗したツイートを、ツイート詳細ページを開いて再処理する
  * ブックマーク一覧のスクロールで届かない古いツイートも再処理できるよう、スキャンより先に実行する
+ *
+ * 戻り値は今回再処理を試みたツイート ID の集合。呼び出し側はこれを
+ * スクロール側に渡し、同じ実行の中で再遭遇して二重に処理・失敗カウント
+ * しないようにする (1回のスキャンで attempts が2増えるのを防ぐ)
  */
-export const retryFailedTweets = async (args: RetryFailedTweetsArgs): Promise<void> => {
+export const retryFailedTweets = async (args: RetryFailedTweetsArgs): Promise<ReadonlySet<string>> => {
     const { stats, page, tweetRepository, tweetDetailCache, saveDir, gotoOptions, proxy, maxAttempts } = args;
 
     const failures = await tweetRepository.listRetryableFailures(maxAttempts);
-    if (failures.length === 0) return;
+    const attemptedTweetIds = new Set(failures.map((failure) => failure.tweetId));
+    if (failures.length === 0) return attemptedTweetIds;
 
     console.log(`前回までに失敗した ${failures.length} 件のツイートを再処理します`);
 
@@ -74,4 +79,5 @@ export const retryFailedTweets = async (args: RetryFailedTweetsArgs): Promise<vo
             stats.failed++;
         }
     }
+    return attemptedTweetIds;
 };

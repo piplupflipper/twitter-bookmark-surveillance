@@ -10,6 +10,7 @@ describe("loadConfig", () => {
             ignoreHTTPSErrors: false,
             goto: { waitUntil: DEFAULT_GOTO_WAIT_UNTIL, timeoutMs: DEFAULT_GOTO_TIMEOUT_MS },
             retryMaxAttempts: DEFAULT_RETRY_MAX_ATTEMPTS,
+            stopAfterProcessedStreak: undefined,
         });
     });
 
@@ -49,6 +50,13 @@ describe("loadConfig", () => {
         assert.equal(loadConfig({ IGNORE_HTTPS_ERRORS: "1" }).ignoreHTTPSErrors, true);
         assert.equal(loadConfig({ IGNORE_HTTPS_ERRORS: "false" }).ignoreHTTPSErrors, false);
         assert.throws(() => loadConfig({ IGNORE_HTTPS_ERRORS: "maybe" }), /IGNORE_HTTPS_ERRORS/);
+    });
+
+    it("STOP_AFTER_PROCESSED_STREAK を読む (未設定なら undefined = 全量スキャン)", () => {
+        assert.equal(loadConfig({}).stopAfterProcessedStreak, undefined);
+        assert.equal(loadConfig({ STOP_AFTER_PROCESSED_STREAK: "30" }).stopAfterProcessedStreak, 30);
+        assert.throws(() => loadConfig({ STOP_AFTER_PROCESSED_STREAK: "0" }), /STOP_AFTER_PROCESSED_STREAK/);
+        assert.throws(() => loadConfig({ STOP_AFTER_PROCESSED_STREAK: "abc" }), /STOP_AFTER_PROCESSED_STREAK/);
     });
 
     it("GOTO_WAIT_UNTIL / GOTO_TIMEOUT_MS を読む", () => {
